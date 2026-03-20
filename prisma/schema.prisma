@@ -1,0 +1,329 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  CLIENTE
+}
+
+enum PlanStatus {
+  ATIVO
+  INATIVO
+}
+
+enum SubscriptionStatus {
+  PENDENTE
+  ATIVA
+  PAUSADA
+  VENCIDA
+  CANCELADA
+}
+
+enum CycleStatus {
+  AGENDADO
+  ATIVO
+  ENCERRADO
+  EXPIRADO
+}
+
+enum OrderStatus {
+  AGUARDANDO_ENVIO
+  AGUARDANDO_CONFIRMACAO
+  EM_PRODUCAO
+  PRONTO
+  ENTREGUE
+  CANCELADO
+}
+
+enum LedgerEntryType {
+  FRANQUIA_LIBERADA
+  FOTOS_UTILIZADAS
+  FOTOS_EXPIRADAS
+  ESTORNO
+  BONUS_MANUAL
+  AJUSTE_MANUAL
+  RENOVACAO
+  CANCELAMENTO
+}
+
+enum AdjustmentReason {
+  BONUS
+  AJUSTE
+  CORRECAO
+  CANCELAMENTO
+}
+
+enum PaymentProvider {
+  PAGBANK
+}
+
+enum PaymentKind {
+  ASSINATURA
+  CREDITO_EXTRA
+}
+
+enum PaymentStatus {
+  RASCUNHO
+  AGUARDANDO_PAGAMENTO
+  PAGO
+  RECUSADO
+  CANCELADO
+  EXPIRADO
+  ESTORNADO
+}
+
+enum RecurringStatus {
+  NAO_APLICAVEL
+  PENDENTE
+  ATIVA
+  PAUSADA
+  CANCELADA
+  ENCERRADA
+}
+
+model User {
+  id              String         @id @default(cuid())
+  role            UserRole       @default(CLIENTE)
+  fullName        String
+  email           String         @unique
+  phone           String
+  passwordHash    String
+  isActive        Boolean        @default(true)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  subscriptions   Subscription[]
+  orders          Order[]
+  adjustments     ManualAdjustment[]
+  auditLogs       AuditLog[]
+  sessions        Session[]
+  resetTokens     PasswordResetToken[]
+  payments        Payment[]
+}
+
+model MonthlyAllowance {
+  id          String    @id @default(cuid())
+  name        String
+  photoLimit  Int       @unique
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  plans       Plan[]
+}
+
+model PlanDuration {
+  id          String    @id @default(cuid())
+  name        String
+  months      Int       @unique
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  plans       Plan[]
+}
+
+model Plan {
+  id                          String          @id @default(cuid())
+  commercialName              String
+  monthlyAllowanceId          String
+  durationId                  String
+  totalPriceInCents           Int
+  equivalentMonthlyPriceInCents Int
+  expirationPolicy            String
+  allowRollover               Boolean         @default(false)
+  releaseAllCreditsUpfront    Boolean         @default(false)
+  status                      PlanStatus      @default(ATIVO)
+  createdAt                   DateTime        @default(now())
+  updatedAt                   DateTime        @updatedAt
+  monthlyAllowance            MonthlyAllowance @relation(fields: [monthlyAllowanceId], references: [id])
+  duration                    PlanDuration    @relation(fields: [durationId], references: [id])
+  subscriptions               Subscription[]
+
+  @@unique([monthlyAllowanceId, durationId])
+}
+
+model Subscription {
+  id                       String              @id @default(cuid())
+  userId                   String
+  planId                   String
+  status                   SubscriptionStatus  @default(PENDENTE)
+  startsAt                 DateTime
+  endsAt                   DateTime
+  canceledAt               DateTime?
+  pausedAt                 DateTime?
+  currentCycleNumber       Int                 @default(0)
+  totalCycles              Int
+  currentAvailablePhotos   Int                 @default(0)
+  currentUsedPhotos        Int                 @default(0)
+  rolloverBalance          Int                 @default(0)
+  lastCycleProcessedAt     DateTime?
+  createdAt                DateTime            @default(now())
+  updatedAt                DateTime            @updatedAt
+  user                     User                @relation(fields: [userId], references: [id])
+  plan                     Plan                @relation(fields: [planId], references: [id])
+  cycles                   SubscriptionCycle[]
+  orders                   Order[]
+  ledgerEntries            LedgerEntry[]
+  adjustments              ManualAdjustment[]
+  auditLogs                AuditLog[]
+  payments                 Payment[]
+}
+
+model SubscriptionCycle {
+  id                     String       @id @default(cuid())
+  subscriptionId         String
+  cycleNumber            Int
+  startsAt               DateTime
+  endsAt                 DateTime
+  status                 CycleStatus  @default(AGENDADO)
+  grantedPhotos          Int
+  rolloverReceived       Int          @default(0)
+  usedPhotos             Int          @default(0)
+  refundedPhotos         Int          @default(0)
+  expiredPhotos          Int          @default(0)
+  remainingPhotos        Int          @default(0)
+  processedAt            DateTime?
+  createdAt              DateTime     @default(now())
+  updatedAt              DateTime     @updatedAt
+  subscription           Subscription @relation(fields: [subscriptionId], references: [id])
+  orders                 Order[]
+  ledgerEntries          LedgerEntry[]
+
+  @@unique([subscriptionId, cycleNumber])
+}
+
+model Order {
+  id                     String       @id @default(cuid())
+  orderNumber            String       @unique
+  userId                 String
+  subscriptionId         String
+  cycleId                String
+  orderDate              DateTime     @default(now())
+  photoCount             Int
+  deductedPhotoCount     Int
+  status                 OrderStatus  @default(AGUARDANDO_ENVIO)
+  notes                  String?
+  productionStartedAt    DateTime?
+  canceledAt             DateTime?
+  createdAt              DateTime     @default(now())
+  updatedAt              DateTime     @updatedAt
+  user                   User         @relation(fields: [userId], references: [id])
+  subscription           Subscription @relation(fields: [subscriptionId], references: [id])
+  cycle                  SubscriptionCycle @relation(fields: [cycleId], references: [id])
+}
+
+model LedgerEntry {
+  id                     String            @id @default(cuid())
+  subscriptionId         String
+  cycleId                String?
+  type                   LedgerEntryType
+  quantity               Int
+  occurredAt             DateTime          @default(now())
+  description            String
+  balanceAfter           Int
+  referenceType          String?
+  referenceId            String?
+  createdAt              DateTime          @default(now())
+  subscription           Subscription      @relation(fields: [subscriptionId], references: [id])
+  cycle                  SubscriptionCycle? @relation(fields: [cycleId], references: [id])
+}
+
+model ManualAdjustment {
+  id                     String            @id @default(cuid())
+  subscriptionId         String
+  userId                 String
+  reason                 AdjustmentReason
+  quantity               Int
+  description            String
+  createdAt              DateTime          @default(now())
+  subscription           Subscription      @relation(fields: [subscriptionId], references: [id])
+  user                   User              @relation(fields: [userId], references: [id])
+}
+
+model AuditLog {
+  id                     String       @id @default(cuid())
+  actorUserId            String?
+  subscriptionId         String?
+  event                  String
+  details                Json
+  createdAt              DateTime     @default(now())
+  actor                  User?        @relation(fields: [actorUserId], references: [id])
+  subscription           Subscription? @relation(fields: [subscriptionId], references: [id])
+}
+
+model Payment {
+  id                        String          @id @default(cuid())
+  userId                    String
+  subscriptionId            String?
+  provider                  PaymentProvider @default(PAGBANK)
+  kind                      PaymentKind
+  status                    PaymentStatus   @default(RASCUNHO)
+  recurringStatus           RecurringStatus @default(NAO_APLICAVEL)
+  amountInCents             Int
+  currency                  String          @default("BRL")
+  description               String
+  referenceCode             String          @unique
+  providerCheckoutId        String?
+  providerSubscriptionId    String?
+  providerChargeId          String?
+  providerCustomerId        String?
+  checkoutUrl               String?
+  qrCodeText                String?
+  paidAt                    DateTime?
+  expiresAt                 DateTime?
+  metadata                  Json?
+  createdAt                 DateTime        @default(now())
+  updatedAt                 DateTime        @updatedAt
+  user                      User            @relation(fields: [userId], references: [id])
+  subscription              Subscription?   @relation(fields: [subscriptionId], references: [id])
+  webhookEvents             PaymentWebhookEvent[]
+
+  @@index([userId])
+  @@index([subscriptionId])
+  @@index([status])
+  @@index([providerSubscriptionId])
+}
+
+model PaymentWebhookEvent {
+  id                        String          @id @default(cuid())
+  paymentId                 String?
+  provider                  PaymentProvider @default(PAGBANK)
+  providerEventId           String?
+  eventType                 String
+  payload                   Json
+  processedAt               DateTime?
+  createdAt                 DateTime        @default(now())
+  payment                   Payment?        @relation(fields: [paymentId], references: [id])
+
+  @@index([paymentId])
+  @@index([providerEventId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  userId       String
+  token        String   @unique
+  expiresAt    DateTime
+  createdAt    DateTime @default(now())
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model PasswordResetToken {
+  id           String   @id @default(cuid())
+  userId       String
+  token        String   @unique
+  expiresAt    DateTime
+  usedAt       DateTime?
+  createdAt    DateTime @default(now())
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
